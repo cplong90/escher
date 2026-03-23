@@ -1,0 +1,1 @@
+Escher is a powerful tool for analyzing genome scale metabolic models, however it not been maintained for several years and is falling into disrepair. Modernizing it would be a big help to my science, my business, and possibly the community.
