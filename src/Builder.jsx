@@ -35,7 +35,7 @@ import './Builder.css'
 // Import CSS as a string to embed. This also works from lib because css/src get
 // uploaded to NPM.
 // eslint-disable-next-line import/no-webpack-loader-syntax
-import builderEmbed from '!!raw-loader!./Builder-embed.css'
+import builderEmbed from './Builder-embed.css?raw'
 
 class Builder {
   constructor (mapData, modelData, embeddedCss, selection, options) {
