@@ -12,13 +12,13 @@ The JS build must run before the Python package is installed from source. PyPI i
 
 ## Current Status
 
-**Active phase: none started yet — ready to begin Phase 1**
+**Active phase: ready to begin Phase 2**
 
 See `.claude/plans/escher-modernization.md` for the full plan.
 
 | Phase | Description | Status |
 |-------|-------------|--------|
-| 1 | Python packaging: setup.py → pyproject.toml + UV | Not started |
+| 1 | Python packaging: setup.py → pyproject.toml + UV | Complete (22/22 tests passing) |
 | 2 | JS build: Webpack → Vite, mochapack → Vitest | Not started |
 | 3 | Fix node merge drag-drop in Behavior.js | Not started |
 | 4 | Jupyter widget: ipywidgets → anywidget | Not started |
@@ -30,7 +30,7 @@ Update this table when a phase completes.
 **Python:**
 ```bash
 cd py
-uv sync                  # install deps (after Phase 0; before: pip install -e .)
+uv sync --extra dev      # install deps (Phase 1 complete; uv replaces pip install -e .)
 uv run pytest            # run Python tests
 ```
 
@@ -46,8 +46,8 @@ Note: `yarn` is the JS package manager (not npm) — there is a `yarn.lock`.
 
 ## Conventions
 
-- **One branch per phase**: `phase-0/python-packaging`, `phase-3/vite-migration`, etc.
-- **No behavior changes in Phase 3** — it is a pure build migration; all JS source changes are Phase 2+
+- **One branch per phase**: `phase-1/python_pkging`, `phase-2/vite-migration`, etc. (see existing branch for naming style)
+- **No behavior changes in Phase 2** — it is a pure build migration; all JS source changes are Phase 3+
 - Each phase ends when its verification gate passes; commit then, not before
 - If a plan assumption turns out to be wrong, update the plan file before continuing
 
@@ -56,8 +56,8 @@ Note: `yarn` is the JS package manager (not npm) — there is a `yarn.lock`.
 - `.claude/plans/escher-modernization.md` — full implementation plan with verification gates
 - `.claude/diagnosis_ui.md` — diagnosis of Jupyter widget breakage
 - `.claude/diagnosis_graphics.md` — diagnosis of node merge drag-drop breakage
-- `src/Behavior.js` — drag-drop and merge logic (Phase 2)
-- `src/Draw.js` — node DOM rendering (Phase 2)
-- `py/escher/plots.py` — Python Builder class (Phase 1)
-- `py/setup.py` — to be replaced in Phase 0
-- `package.json` + `webpack.*.js` — to be replaced in Phase 3
+- `src/Behavior.js` — drag-drop and merge logic (Phase 3)
+- `src/Draw.js` — node DOM rendering (Phase 3)
+- `py/escher/plots.py` — Python Builder class (Phase 4)
+- `py/pyproject.toml` — Python packaging (replaces setup.py, Phase 1 complete)
+- `package.json` + `webpack.*.js` — to be replaced in Phase 2

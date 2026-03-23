@@ -58,6 +58,14 @@ Phase 1 (Python packaging) → Phase 2 (JS build fix) → Phase 3 (drag-drop fix
 
 **Verification**: `uv sync` from `py/` installs the package and all dev deps cleanly on Python 3.11+; `uv run pytest` passes all existing Python tests
 
+**Status: COMPLETE** — 22/22 tests passing on Python 3.13. `uv.lock` committed.
+
+**Completion notes (for Phase 4 agent)**:
+
+- `ipywidgets` was removed from `install_requires` but added to `[project.optional-dependencies] dev` with comment "still needed until Phase 4". Phase 4 must remove it from there.
+- `py/escher/plots.py` now has a soft-import shim at the top: `_has_ipywidgets` flag, no-op `_TraitStub` stubs for `Unicode`/`Int`/`Instance`/`Any`/`observe`/`validate`/`default`, and `_BuilderBase = widgets.DOMWidget if _has_ipywidgets else object`. Phase 4 should delete all of this scaffolding when rewriting `Builder` on `anywidget.AnyWidget`.
+- `py/escher/version.py` no longer reads `static/package.json`. It uses `importlib.metadata.version("escher")` for `__version__` and has `__schema_version__` / `__map_model_version__` as static strings. `__full_version__` and `__post_version__` were dropped (no callers outside `setup.py`, which is gone).
+
 ---
 
 ## Phase 2: JS Build System Modernization (Enabler)
@@ -71,15 +79,15 @@ Phase 1 (Python packaging) → Phase 2 (JS build fix) → Phase 3 (drag-drop fix
 2. Replicate the `ESCHER_VERSION` global (currently injected by Webpack `DefinePlugin`) in Vite config via `define: { ESCHER_VERSION: JSON.stringify(version) }`
 3. Audit `src/widget.js` — it uses a try/catch `require('@jupyter-widgets/base')` which is CommonJS-style; wrap in a Vite-compatible dynamic import or keep as a legacy CJS interop shim (this file will be deleted in Phase 4 anyway)
 4. Migrate `src/tests/*.js` from Mocha/mochapack assertions to Vitest equivalents (API is largely compatible; `describe`/`it`/`assert` should map directly)
-5. Update the `copy` npm script if the output path or filenames change from `dist/escher.min.js`
+5. Update the `copy` yarn script if the output path or filenames change from `dist/escher.min.js`
 6. Pin D3 dependencies to current patch versions of D3 v4 modules (full D3 v7 upgrade is future work — too large scope)
 
 **Vite migration checklist**:
 - [ ] `ESCHER_VERSION` global defined in `vite.config.js`
 - [ ] `src/widget.js` CJS require handled (dynamic import or externalized)
 - [ ] All `src/tests/*.js` run under Vitest
-- [ ] `npm run build` produces `dist/escher.js` (and `.min.js` if needed by copy script)
-- [ ] `npm run copy` still correctly populates `py/escher/static/`
+- [ ] `yarn build` produces `dist/escher.js` (and `.min.js` if needed by copy script)
+- [ ] `yarn copy` still correctly populates `py/escher/static/`
 
 **Verification** (two gates):
 1. Build gate: `yarn install` completes without errors on Node 18+; `yarn build` produces `dist/escher.js`
