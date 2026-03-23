@@ -18,75 +18,145 @@ Two diagnosed problems, plus underlying infrastructure rot:
 
 ---
 
-## Phase 1: Jupyter Widget — Migrate to `anywidget`
+## Execution Sequence
 
-**Files**: `py/escher/`, `py/setup.py`, `jupyter/`
+```
+Phase 1 (Python packaging) → Phase 2 (JS build fix) → Phase 3 (drag-drop fix) → Phase 4 (anywidget)
+```
 
-**Problem**: ipywidgets + RequireJS AMD loader fails in JupyterLab 3/4, VS Code, Marimo. Embedding 20MB model in HTML output causes freezes.
+- Phase 1 first: unblocks Python testing, no risk to JS or behavior
+- Phase 2 next: unblocks JS editing for Phase 3
+- Phase 3 next: self-contained JS fix, testable in browser
+- Phase 4 last: Python-side, depends on stable JS bundle from Phases 2/3
+
+**Hard rule: Phase 2 is a pure build migration — zero behavior changes to JS source files.** All JS source changes happen in Phase 3 and later. This keeps regressions bisectable.
+
+---
+
+## Phase 1: Python Packaging Modernization
+
+**Files**: `py/setup.py`, `py/escher/version.py`, `py/escher.json`
+
+**Problem**: `setup.py` with ancient narrow pins (`Jinja2<3`, `jsonschema<4`, `ipywidgets<8`, `pytest<5`) makes the package uninstallable in any modern Python environment. No lockfile means no reproducible installs. No virtual environment tooling is configured.
+
+**Version coupling caveat**: `py/escher/version.py` currently reads the package version from `py/escher/static/package.json`, which is a JS build artifact. This means the Python package can't be installed without first running the JS build. Phase 1 should decouple these: the Python version becomes a static string in `pyproject.toml`, kept in sync with `package.json` manually (or via a small release script). They should match but don't need to be dynamically linked.
 
 **Approach**:
-1. Replace ipywidgets with [`anywidget`](https://anywidget.dev) — works natively in JupyterLab, Notebook classic, VS Code, Colab, Marimo without custom extensions
+1. Replace `py/setup.py` with `py/pyproject.toml` using the `[project]` table (PEP 621)
+2. Set version as a static string in `pyproject.toml`; simplify `version.py` to read from `importlib.metadata` instead of the JS build artifact
+3. Loosen all pins to `>=` lower bounds compatible with modern Python (drop upper bounds unless there's a known breaking change):
+   - `Jinja2>=3.0`
+   - `jsonschema>=4.0`
+   - `pandas>=1.0`
+   - `cobra>=0.26`
+   - Remove `ipywidgets` (replaced in Phase 4)
+4. Move `pytest` and other test/docs deps to `[project.optional-dependencies]` dev/docs groups — not `install_requires`
+5. Add a `uv.lock` by running `uv lock` from `py/`
+6. Document the two-step dev setup in a comment at the top of `pyproject.toml` (JS build must run before Python install if building from source; not needed when installing from PyPI)
+
+**JS tooling is unaffected** — Yarn + `package.json` remain the JS dependency system. UV has no role there.
+
+**Verification**: `uv sync` from `py/` installs the package and all dev deps cleanly on Python 3.11+; `uv run pytest` passes all existing Python tests
+
+---
+
+## Phase 2: JS Build System Modernization (Enabler)
+
+**Files**: `package.json`, `webpack.common.js`, `webpack.prod.js`, `webpack.dev.js`, `webpack.test.js`
+
+**Problem**: Webpack 4 + Babel 6 have security vulnerabilities, fail to install cleanly on Node 18+, and block any JS changes. The test runner `mochapack` is also Webpack-coupled and must be replaced.
+
+**Approach**:
+1. Replace Webpack + `mochapack` with **Vite** + **Vitest** — native ESM, works with modern Node, far simpler config
+2. Replicate the `ESCHER_VERSION` global (currently injected by Webpack `DefinePlugin`) in Vite config via `define: { ESCHER_VERSION: JSON.stringify(version) }`
+3. Audit `src/widget.js` — it uses a try/catch `require('@jupyter-widgets/base')` which is CommonJS-style; wrap in a Vite-compatible dynamic import or keep as a legacy CJS interop shim (this file will be deleted in Phase 4 anyway)
+4. Migrate `src/tests/*.js` from Mocha/mochapack assertions to Vitest equivalents (API is largely compatible; `describe`/`it`/`assert` should map directly)
+5. Update the `copy` npm script if the output path or filenames change from `dist/escher.min.js`
+6. Pin D3 dependencies to current patch versions of D3 v4 modules (full D3 v7 upgrade is future work — too large scope)
+
+**Vite migration checklist**:
+- [ ] `ESCHER_VERSION` global defined in `vite.config.js`
+- [ ] `src/widget.js` CJS require handled (dynamic import or externalized)
+- [ ] All `src/tests/*.js` run under Vitest
+- [ ] `npm run build` produces `dist/escher.js` (and `.min.js` if needed by copy script)
+- [ ] `npm run copy` still correctly populates `py/escher/static/`
+
+**Verification** (two gates):
+1. Build gate: `yarn install` completes without errors on Node 18+; `yarn build` produces `dist/escher.js`
+2. Test gate: `yarn test` runs all tests in `src/tests/` under Vitest and passes
+
+---
+
+## Phase 3: Fix Node Merge (Drag-Drop)
+
+**Files**: `src/Behavior.js`, `src/Draw.js`
+
+**Problem**: Dragging a metabolite onto an identical metabolite (same BiGG ID) should merge them. The feature is silently broken in all modern browsers.
+
+**Corrected root cause** (from reading `Behavior.js`):
+
+The merge flow has two parts:
+1. During drag, `mouseover.combine` fires on target nodes → adds CSS class `node-to-combine`
+2. On drag end, queries `.node-to-combine` → merges if found
+
+The drag-end handler (lines ~631–688) is structurally correct. The real failure is in step 1: **D3 drag uses `setPointerCapture` internally (a D3 v5+ behavior), which causes the pointer to be captured by the dragged element — so `mouseover` events never fire on other elements during a drag.** The `.node-to-combine` class is therefore never set, and the merge never triggers. This is not a `mouseup` vs `pointerup` issue.
+
+**Approach**:
+1. Remove the `mouseover.combine` / `mouseout.combine` listeners from the drag `start` handler — they don't fire during pointer-captured drags
+2. In the `drag` handler (`behavior.on('drag', ...)`), after updating position, call `document.elementFromPoint(event.sourceEvent.clientX, event.sourceEvent.clientY)` to manually detect if the cursor is over a `.metabolite-circle` with matching `bigg_id`
+3. Apply/remove `node-to-combine` class from within the `drag` handler based on that hit-test result
+4. The existing `end` handler already reads `.node-to-combine` and merges correctly — leave it unchanged
+5. Add `data-bigg-id` attributes to `.metabolite-circle` elements (in `Draw.js`) so the hit-test can check merge eligibility without traversing D3 datum
+
+**Verification**: Drag a duplicated metabolite node onto its counterpart → `node-to-combine` highlight appears on hover target → release merges nodes into one; Ctrl+Z undoes correctly
+
+---
+
+## Phase 4: Jupyter Widget — Migrate to `anywidget`
+
+**Files**: `py/escher/plots.py`, `py/pyproject.toml`, `jupyter/`, `src/widget.js`
+
+**Problem**: ipywidgets + RequireJS AMD loader fails in JupyterLab 3/4, VS Code, Marimo. Embedding full COBRA model (20MB+) in HTML output causes freezes and hard output-size crashes.
+
+**Approach**:
+1. Replace `ipywidgets` with [`anywidget`](https://anywidget.dev) — works natively in JupyterLab, Notebook classic, VS Code, Colab, Marimo without custom extensions
 2. Decouple data: send only `map_json` on init; push lightweight flux dicts `{reaction_id: value}` as traitlet updates instead of full model JSON
 3. Expose JS click callbacks back to Python via traitlets (reaction/metabolite clicks → Python handler)
 
+**Traitlet schema** (Python ↔ JS contract):
+
+| Traitlet | Type | Direction | Notes |
+|----------|------|-----------|-------|
+| `map_json` | `Unicode` (JSON string) | Python → JS | Map topology; sent once on init |
+| `reaction_data` | `Dict` / `Unicode` | Python → JS | Lightweight flux dict `{rxn_id: value}` |
+| `metabolite_data` | `Dict` / `Unicode` | Python → JS | `{met_id: value}` |
+| `gene_data` | `Dict` / `Unicode` | Python → JS | `{gene_id: value}` |
+| `height` | `Int` | Python → JS | Widget height in px |
+| `selected_reaction` | `Unicode` | JS → Python | BiGG ID of last-clicked reaction |
+| `selected_metabolite` | `Unicode` | JS → Python | BiGG ID of last-clicked metabolite |
+| `_escher_version` | `Unicode` | Python → JS | For JS-side compat checks |
+
+Note: `model_json` (the full COBRA model) is intentionally **not** a traitlet — it must never be pushed to the frontend. FBA optimization stays in Python; only the resulting flux dict crosses the bridge.
+
 **Key changes**:
-- `py/escher/plots.py`: Rewrite `Builder` class widget integration using `anywidget.AnyWidget`
-- `py/setup.py`: Replace `ipywidgets>=7.4.0` dep with `anywidget>=0.9`
+- `py/escher/plots.py`: Rewrite `Builder` class widget integration using `anywidget.AnyWidget` with the traitlet schema above
+- `py/pyproject.toml`: Replace `ipywidgets>=7.4.0` dep with `anywidget>=0.9`
 - `jupyter/`: Retire legacy JupyterLab extension (no longer needed with anywidget)
-- JS side: Write a small ESM bundle (`escher-widget.js`) that anywidget loads — wraps existing `Builder` entry point
+- `src/widget.js`: Delete (replaced by new `escher-widget.js` ESM bundle that anywidget loads, wrapping the existing `Builder` entry point from `src/main.js`)
 
-**Verification**: `builder = escher.Builder(map_name='e_coli_core'); builder` renders in JupyterLab 4 + VS Code notebook
-
----
-
-## Phase 2: Fix Node Merge (Drag-Drop)
-
-**Files**: `src/Behavior.js`, `src/Map.js`, `src/Draw.js`
-
-**Problem**: Dragging a metabolite onto an identical metabolite (same BiGG ID + compartment) should merge them. In modern browsers, `mouseup` events are swallowed or SVG hit-testing via `document.elementFromPoint` returns wrong results due to pointer event changes.
-
-**Approach**:
-1. Audit `Behavior.js` drag handlers — replace `mouseup`-based merge detection with `pointerup` events
-2. Replace SVG spatial intersection math with `document.elementFromPoint(event.clientX, event.clientY)` for robust modern hit-testing
-3. Add a data attribute (`data-bigg-id`, `data-compartment`) to node DOM elements so merge eligibility can be checked without traversing D3 datum
-
-**Verification**: Drag a duplicated metabolite node onto its counterpart → nodes merge into one; undo works
-
----
-
-## Phase 3: Build System Modernization (Enabler)
-
-**Files**: `package.json`, `webpack.*.js`, `babel.config.js` (or `.babelrc`)
-
-**Problem**: Webpack 4 + Babel 6 have security vulnerabilities, fail to install cleanly on Node 18+, and block any JS changes.
-
-**Approach** (do this before/alongside Phase 2 JS work):
-1. Upgrade to **Vite** (replaces Webpack) — far simpler config, native ESM, works with modern Node
-2. Upgrade Babel to current or switch to `@vitejs/plugin-legacy` for any needed transpilation
-3. Pin D3 dependencies to current patch versions of D3 v4 modules (full D3 v7 upgrade is future work — too large scope)
-4. Confirm existing test suite (`src/tests/`) still passes after build upgrade
-
-**Verification**: `npm install` completes without errors on Node 18+; `npm run build` produces `dist/escher.js`; existing tests pass
-
----
-
-## Sequencing Recommendation
-
-```
-Phase 3 (build fix) → Phase 2 (drag-drop fix) → Phase 1 (anywidget)
-```
-
-- Phase 3 first: unblocks JS editing for Phase 2
-- Phase 2 next: self-contained JS fix, testable in browser
-- Phase 1 last: Python-side, depends on stable JS bundle from Phase 2/3
+**Verification**:
+- `builder = escher.Builder(map_name='e_coli_core'); builder` renders in JupyterLab 4 and VS Code notebook
+- Updating `builder.reaction_data = {...}` re-colors map edges without page reload
+- Clicking a reaction node updates `builder.selected_reaction` in Python
 
 ---
 
 ## Critical Files
 
-- `src/Behavior.js` — drag-drop event logic
+- `py/setup.py` → `py/pyproject.toml` — Python packaging (Phase 1)
+- `py/escher/plots.py` — Python Builder class / widget API (Phase 4)
+- `package.json` + `webpack.*.js` → `vite.config.js` — JS build (Phase 2)
+- `src/Behavior.js` — drag-drop and merge event logic (Phase 3)
+- `src/Draw.js` — node DOM rendering, needs `data-bigg-id` attributes (Phase 3)
 - `src/Map.js` — map state + merge logic
-- `py/escher/plots.py` — Python Builder class / widget API
-- `py/setup.py` — Python dependencies
-- `package.json` — JS dependencies and build scripts
-- `webpack.config.js` (to be replaced) — build config
+- `src/widget.js` — legacy widget, to be deleted in Phase 4
