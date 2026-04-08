@@ -242,7 +242,7 @@ class Builder(anywidget.AnyWidget):
     """
 
     _esm = pathlib.Path(__file__).parent / 'static' / 'escher-widget.js'
-    _css = traitlets.Unicode('').tag(sync=True)
+    _css = pathlib.Path(__file__).parent / 'static' / 'escher.css'
 
     # Synced traitlets (Python ↔ JS)
     map_json            = traitlets.Unicode('').tag(sync=True)
