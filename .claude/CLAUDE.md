@@ -12,7 +12,7 @@ The JS build must run before the Python package is installed from source. PyPI i
 
 ## Current Status
 
-**Active phase: Phase 4**
+**Active phase: All phases complete**
 
 See `.claude/plans/escher-modernization.md` for the full plan.
 
@@ -21,7 +21,7 @@ See `.claude/plans/escher-modernization.md` for the full plan.
 | 1 | Python packaging: setup.py → pyproject.toml + UV | Complete (22/22 tests passing) |
 | 2 | JS build: Webpack → Vite, mochapack → Vitest | Complete — PR #2 merged |
 | 3 | Fix node merge drag-drop in Behavior.js | Complete — PR open |
-| 4 | Jupyter widget: ipywidgets → anywidget | Not started |
+| 4 | Jupyter widget: ipywidgets → anywidget | Complete (22/22 tests passing) |
 
 Update this table when a phase completes.
 
