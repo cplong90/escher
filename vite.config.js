@@ -42,6 +42,10 @@ export default defineConfig({
     environment: 'node',
     globals: true,  // needed for CJS test files that proxy globalThis.describe via mocha shim
     css: false,     // suppresses CSS processing (replaces webpack.test.js null-loader)
+    // Run d3Body before each test file so global.window/document are defined before
+    // any test module (including mousetrap) is loaded. Mousetrap's IIFE does
+    // `window.Mousetrap = Mousetrap` which crashes in Node without a window.
+    setupFiles: ['./src/tests/helpers/d3Body.js'],
     alias: {
       // Redirect mocha imports to Vitest shim — scoped to tests only, not the production build
       mocha: resolve(__dirname, 'src/tests/__mocks__/mocha.js')

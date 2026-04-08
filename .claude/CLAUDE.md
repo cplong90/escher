@@ -12,14 +12,14 @@ The JS build must run before the Python package is installed from source. PyPI i
 
 ## Current Status
 
-**Active phase: ready to begin Phase 2**
+**Active phase: Phase 3**
 
 See `.claude/plans/escher-modernization.md` for the full plan.
 
 | Phase | Description | Status |
 |-------|-------------|--------|
 | 1 | Python packaging: setup.py → pyproject.toml + UV | Complete (22/22 tests passing) |
-| 2 | JS build: Webpack → Vite, mochapack → Vitest | Not started |
+| 2 | JS build: Webpack → Vite, mochapack → Vitest | Complete (19/19 test suites passing) |
 | 3 | Fix node merge drag-drop in Behavior.js | Not started |
 | 4 | Jupyter widget: ipywidgets → anywidget | Not started |
 
@@ -60,4 +60,4 @@ Note: `yarn` is the JS package manager (not npm) — there is a `yarn.lock`.
 - `src/Draw.js` — node DOM rendering (Phase 3)
 - `py/escher/plots.py` — Python Builder class (Phase 4)
 - `py/pyproject.toml` — Python packaging (replaces setup.py, Phase 1 complete)
-- `package.json` + `webpack.*.js` — to be replaced in Phase 2
+- `package.json` + `vite.config.js` — JS build config (Phase 2 complete; webpack files deleted)

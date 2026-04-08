@@ -2,7 +2,7 @@
 
 **Date**: 2026-03-23
 **Branch**: `phase2/js_build`
-**Status**: In progress — build gate PASSED, test gate in progress
+**Status**: COMPLETE — build gate PASSED, test gate PASSED (19/19 suites)
 
 ---
 
@@ -107,7 +107,7 @@ Object.defineProperty(global, 'navigator', { value: { platform: 'node.js' }, wri
 **10. Vitest 1.6.1 is incompatible with Node 25**
 The project runs on Node 25.8.1. Vitest 1.6.1 + Vite 5.4.21 produce `file:///...src/utils` URLs (without `.js` extension) when the SSR module runner loads CJS-required ESM source files. Node 25's native ESM loader rejects extensionless imports. Upgraded to Vite 6.4.1 + Vitest 3.2.4 which improves Node 25 compatibility, but the core issue persists.
 
-**11. OPEN: CJS test files `require()` ESM source files → extensionless imports fail on Node 25**
+**11. RESOLVED: CJS test files `require()` ESM source files → extensionless imports fail on Node 25**
 The remaining 9 failing test suites all share the same root cause: CJS test files (no `import` statements) do `require('../Map')`, `require('../Canvas')`, etc. These ESM source files contain extensionless relative imports like `import * as utils from './utils'`. On Node 25, when vite-node intercepts a CJS `require()` of an ESM file, Node's native ESM loader loads that file — and native ESM on Node 25 requires explicit `.js` extensions.
 
 The failing suites and their chains:
@@ -129,6 +129,33 @@ The failing suites and their chains:
 - Comprehensive: fixes the issue for all current and future test file patterns
 
 The ESM source files have ~60 extensionless relative imports across ~20 files. These all follow the pattern `from './ModuleName'` where `ModuleName` has no dot. A targeted sed/perl pass can add `.js` to all of them at once.
+
+**Caution**: The regex `[^'.]+` stops at the first dot, so imports like `./Builder-embed.css?raw` are untouched. But `.jsx` file imports (e.g. `./Builder`) get `.js` appended, becoming `./Builder.js` — which breaks the build since the file is `Builder.jsx`. Fix: run a second pass to replace `./SomeName.js` with `./SomeName.jsx` for all files that exist as `.jsx`. See Step 9 for the exact commands used.
+
+**12. `mousetrap` IIFE crashes in Node when `window` is not defined globally**
+`mousetrap.js` does `window.Mousetrap = Mousetrap` (using the bare global `window`, not the IIFE parameter `win`). In Node, `window` is not defined as a global, so this line throws — and `module.exports = Mousetrap` is never reached. `require('mousetrap')` returns `{}`, so `new Mousetrap()` fails with "not a constructor."
+
+Fix: add `setupFiles: ['./src/tests/helpers/d3Body.js']` to the Vitest test config. d3Body sets `global.window` before any test module loads, so mousetrap's IIFE finds `window` defined. This also eliminates the need to import d3Body in test_main.js.
+
+**13. `mocha-pkg` shim: `it.skip` and `describe.skip` are not forwarded**
+The original mocha-pkg shim wrapped `it` as `(...args) => globalThis.it(...args)` — a plain arrow function. Arrow functions have no `.skip` property. Any test file using `it.skip(...)` gets "is not a function."
+
+Fix: use named proxy functions with explicit `.skip` and `.only` properties:
+```js
+function makeProxy (name) {
+  function proxy (...args) { return globalThis[name](...args) }
+  proxy.skip = function (...args) { return globalThis[name].skip(...args) }
+  proxy.only = function (...args) { return globalThis[name].only(...args) }
+  return proxy
+}
+```
+
+**Important**: `mocha-pkg` is installed as a `file:` package. Yarn copies the source into `node_modules/mocha/` at install time — it is NOT symlinked. Changes to `src/tests/__mocks__/mocha-pkg/index.js` require a `yarn install` to take effect in `node_modules/mocha/index.js`.
+
+**14. Three test files had no test suites: `test_Brush.js`, `test_BuildInput.js`, `test_Canvas.js`**
+`test_Brush.js` had all tests commented out ("waiting on fix for d3 + jsdom issue"). `test_BuildInput.js` and `test_Canvas.js` were one-line stubs (`var X = require('../X')`). Vitest (unlike mocha) requires at least one `it`/`test` call per file, even inside a `describe`. Empty `describe` blocks also fail with "No test found in suite."
+
+Fix: added a minimal `describe` + `it.skip` placeholder to each file. This required the Learning #13 mocha-pkg shim fix as well.
 
 ---
 
@@ -226,19 +253,31 @@ These changes were necessary for the build to work:
 
 `webpack.common.js`, `webpack.prod.js`, `webpack.dev.js`, `webpack.test.js` deleted via `git rm`.
 
-### 9. Add `.js` extensions to extensionless relative imports ← NEXT
+### 9. Add `.js` extensions to extensionless relative imports ✓
 
 Fix the remaining 9 test failures (Learning #11). All extensionless relative `import`/`export` statements in `src/*.js` and `src/*.jsx` need explicit `.js` extensions.
 
-Use a targeted perl/sed pass — something like:
+**Scope**: 90 instances across 30 files (60 in `.js`, 30 in `.jsx`).
+
+**Do not use an inline perl one-liner** — the shell quoting required to pass `?` as an unescaped quantifier (not a literal) inside a bash double-quoted string is error-prone. The previous plan's regex was bugged: `\?` in a bash double-quoted string passes through as the two characters `\?`, which perl interprets as a literal question mark rather than the optional quantifier. The pattern `\.\.\?\/` would match the string `..?/` — which doesn't exist in this codebase — and silently fix nothing.
+
+Instead, write the perl script to a file first:
+
 ```bash
-find src -name "*.js" -o -name "*.jsx" | xargs perl -i -pe \
-  "s/from '(\\.\\.\?\\/[^'.]*)'/from '\$1.js'/g"
+cat > fix-extensions.pl << 'EOF'
+s/from '(\.\.?\/[^'.]+)'/from '$1.js'/g;
+s/from "(\.\.?\/[^".]+)"/from "$1.js"/g;
+EOF
+
+find src \( -name "*.js" -o -name "*.jsx" \) | xargs perl -i -p fix-extensions.pl
+rm fix-extensions.pl
 ```
 
-This matches `from './ModuleName'` or `from '../ModuleName'` where the module name has no dot, and adds `.js`. Does NOT match paths that already have an extension (`.css`, `.js`, `.json`, `?raw`).
+The regex `\.\.?\/` matches `./` (dot-slash) and `../` (dot-dot-slash) — the `?` is an optional quantifier on the second dot. `[^'.]+` (one or more non-quote, non-dot characters) stops before any existing extension like `.css` or `.json`, preventing false matches on `./Builder-embed.css?raw` and similar.
 
-After applying, verify `yarn build` still passes (it should — Vite/Rollup handle `.js` extensions identically).
+After applying:
+1. Verify `yarn build` still passes — Vite/Rollup resolve `.js`-extended imports identically
+2. Run `yarn test` and confirm the 9 failing suites now pass
 
 ---
 
@@ -251,9 +290,9 @@ yarn build → dist/escher.js (375 kB), dist/escher.min.js
 ```
 One non-fatal warning: `build.rotatenodes` typo in Behavior.js (pre-existing bug, Phase 3).
 
-### Test gate — IN PROGRESS
+### Test gate ✓ PASSED
 
-Current: 10/19 test files pass, 88 tests pass.
+19/19 test suites pass (3 are pending/skipped stubs). 159 tests pass, 3 skipped.
 
 | Test file | Status | Notes |
 |-----------|--------|-------|
@@ -267,15 +306,15 @@ Current: 10/19 test files pass, 88 tests pass.
 | test_ZoomContainer.js | ✓ pass | 2 tests |
 | test_KeyManager.js | ✓ pass | 16 tests |
 | test_DataMenu.js | ✓ pass | 1 test |
-| test_Map.js | ✗ fail | extensionless import (Learning #11) |
-| test_Canvas.js | ✗ fail | extensionless import |
-| test_BuildInput.js | ✗ fail | extensionless import |
-| test_CobraModel.js | ✗ fail | extensionless import (via dataStyles) |
-| test_Draw.js | ✗ fail | extensionless import (via dataStyles) |
-| test_utils.js | ✗ fail | extensionless import (via dataStyles) |
-| test_Builder.js | ✗ fail | TBD after extensionless fix |
-| test_main.js | ✗ fail | TBD after extensionless fix |
-| test_Brush.js | ✗ fail | TBD after extensionless fix |
+| test_Map.js | ✓ pass | 17 tests (fixed: extensionless + mousetrap/setupFiles) |
+| test_Canvas.js | ✓ pass | 0 tests (stub, 1 skipped — no tests existed) |
+| test_BuildInput.js | ✓ pass | 0 tests (stub, 1 skipped — no tests existed) |
+| test_CobraModel.js | ✓ pass | 4 tests |
+| test_Draw.js | ✓ pass | 1 test |
+| test_utils.js | ✓ pass | 34 tests |
+| test_Builder.js | ✓ pass | 11 tests |
+| test_main.js | ✓ pass | 4 tests |
+| test_Brush.js | ✓ pass | 0 tests (stub, 1 skipped — tests commented out pending d3/jsdom fix) |
 
 ---
 
@@ -293,6 +332,11 @@ Current: 10/19 test files pass, 88 tests pass.
 | `src/main.js` | Modified — `export { default as dataStyles }` → `export * as dataStyles` |
 | `src/tests/helpers/d3Body.js` | Modified — `global.navigator` setter → `Object.defineProperty` |
 | `src/tests/test_CallbackManager.js` | Modified — `done()` → synchronous assertion |
+| `src/tests/__mocks__/mocha-pkg/index.js` | Modified — added `.skip`/`.only` forwarding on `it` and `describe` proxies |
+| `src/tests/test_Brush.js` | Modified — added `describe`+`it.skip` placeholder (tests previously commented out) |
+| `src/tests/test_BuildInput.js` | Modified — added `describe`+`it.skip` placeholder (was a one-line stub) |
+| `src/tests/test_Canvas.js` | Modified — added `describe`+`it.skip` placeholder (was a one-line stub) |
+| `src/*.js`, `src/*.jsx` | Modified — all extensionless relative imports got explicit `.js`/`.jsx` extensions (~30 files) |
 | `webpack.common.js` | Deleted |
 | `webpack.prod.js` | Deleted |
 | `webpack.dev.js` | Deleted |

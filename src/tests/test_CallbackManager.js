@@ -1,6 +1,6 @@
 import { describe, it, beforeEach } from 'mocha'
 import { assert } from 'chai'
-import CallbackManager from '../CallbackManager'
+import CallbackManager from '../CallbackManager.js'
 
 describe('CallbackManager', () => {
   let cb
