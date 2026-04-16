@@ -32,6 +32,11 @@ py/.venv/
 .mypy_cache/
 /TODO.txt
 
+# claude working files (keep CLAUDE.md tracked)
+.claude/plans/
+.claude/diagnosis_*.md
+.claude/notes_*.md
+
 # docs
 docs/iJO1366.json
 docs/e_coli_core.json

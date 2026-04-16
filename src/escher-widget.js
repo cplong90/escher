@@ -32,7 +32,6 @@ export function render ({ model, el }) {
     embeddedCss,  // scopes CSS inside the widget container for notebook environments
     container,
     {
-      enable_keys: false,
       ...extraOptions,
       reaction_data: parseJson(model.get('reaction_data')),
       metabolite_data: parseJson(model.get('metabolite_data')),

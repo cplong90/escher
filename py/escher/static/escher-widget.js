@@ -14998,7 +14998,6 @@ function mg({ model: t, el: e }) {
     // scopes CSS inside the widget container for notebook environments
     r,
     {
-      enable_keys: !1,
       ...a,
       reaction_data: i(t.get("reaction_data")),
       metabolite_data: i(t.get("metabolite_data")),
