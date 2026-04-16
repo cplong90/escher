@@ -1,17 +1,39 @@
-[![PyPi](https://img.shields.io/pypi/v/escher.svg)](https://pypi.python.org/pypi/Escher)
-[![MIT](https://img.shields.io/pypi/l/escher.svg?color=blueviolet)](https://github.com/zakandrewking/escher/blob/master/LICENSE)
+# Escher (modernized fork)
 
-# Escher
+This is a maintained fork of [Escher](https://github.com/zakandrewking/escher),
+originally created by Zachary A. King and collaborators at UC San Diego. The
+original project has been unmaintained since ~2019.
 
-Escher is a web-based tool to build, view, share, and embed metabolic maps. The
-easiest way to use Escher is to browse or build maps on the
-[Escher website](http://escher.github.io/).
+Several open issues in the upstream repo motivated this fork:
 
-Visit the [documentation](http://escher.readthedocs.org/) to get started with
-Escher and explore the API.
+- **Installation broken on Python 3.12+** — narrow dependency pins
+  (`ipywidgets<8`, `Jinja2<3`, etc.) prevent installation in modern
+  environments ([zakandrewking/escher#389](https://github.com/zakandrewking/escher/issues/389))
+- **Jupyter widget incompatible with JupyterLab** — the ipywidgets/RequireJS
+  nbextension mechanism doesn't work in JupyterLab 3+, VS Code, or other
+  current notebook frontends
+  ([zakandrewking/escher#397](https://github.com/zakandrewking/escher/issues/397))
+- **Node merge broken** — dragging metabolite nodes to merge them silently
+  fails, making it impossible to build clean maps
+  ([zakandrewking/escher#396](https://github.com/zakandrewking/escher/issues/396),
+  [opencobra/escher#22](https://github.com/opencobra/escher/issues/22))
 
-You can help support Escher by citing our publication when you use Escher or
-EscherConverter:
+This fork fixes all of the above and modernizes the toolchain so Escher remains
+usable for metabolic map visualization.
+
+## What changed
+
+| Area | Before | After |
+|------|--------|-------|
+| Python packaging | `setup.py` + setuptools | `pyproject.toml` + [uv](https://github.com/astral-sh/uv) |
+| JS build | Webpack 4 | [Vite](https://vitejs.dev) |
+| JS tests | mochapack | [Vitest](https://vitest.dev) |
+| Jupyter widget | ipywidgets (required extension install) | [anywidget](https://anywidget.dev) (zero-install) |
+| Drag-drop node merge | Broken (D3 pointer capture issue) | Fixed via `document.elementFromPoint` |
+
+## Citation
+
+If you use Escher in published work, please cite the original paper:
 
 Zachary A. King, Andreas Dräger, Ali Ebrahim, Nikolaus Sonnenschein, Nathan
 E. Lewis, and Bernhard O. Palsson (2015) *Escher: A web application for
@@ -22,7 +44,7 @@ e1004321. doi:[10.1371/journal.pcbi.1004321](http://dx.doi.org/10.1371/journal.p
 ## Installation
 
 ```bash
-pip install escher
+pip install git+https://github.com/cplong90/escher.git#subdirectory=py
 ```
 
 No Jupyter extensions to install. Escher uses [anywidget](https://anywidget.dev)
@@ -108,11 +130,7 @@ yarn install && yarn build && yarn copy
 cd py && uv sync --extra dev && uv run pytest
 ```
 
-## Docs
+## License
 
-```bash
-cd docs
-./build_docs
-cd _build/html
-python -m http.server
-```
+MIT — see [LICENSE](LICENSE). Original copyright © 2015 The Regents of the
+University of California.
