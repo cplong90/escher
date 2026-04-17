@@ -28,7 +28,7 @@ export function render ({ model, el }) {
 
   const builder = new Builder(
     parseJson(model.get('map_json')),
-    null,   // model_json never crosses the bridge
+    parseJson(model.get('model_json')),
     embeddedCss,  // scopes CSS inside the widget container for notebook environments
     container,
     {
@@ -43,6 +43,14 @@ export function render ({ model, el }) {
         requestAnimationFrame(() => {
           if (b.map) b.map.zoom_extent_canvas()
         })
+
+        // Scope keyboard shortcuts to the map: only active while the mouse
+        // is over the Escher container, so typing in other notebook cells
+        // is unaffected. Start disabled; enable on mouseenter.
+        b.map.key_manager.toggle(false)
+        const containerNode = container.node()
+        containerNode.addEventListener('mouseenter', () => b.map.key_manager.toggle(true))
+        containerNode.addEventListener('mouseleave', () => b.map.key_manager.toggle(false))
 
         // Wire metabolite selection: fires when a node is clicked
         b.map.callback_manager.set('select_selectable', (nodeCount, node) => {
@@ -71,6 +79,9 @@ export function render ({ model, el }) {
     requestAnimationFrame(() => {
       if (builder.map) builder.map.zoom_extent_canvas()
     })
+  })
+  model.on('change:model_json', () => {
+    builder.load_model(parseJson(model.get('model_json')))
   })
   model.on('change:map_json', () => {
     builder.load_map(parseJson(model.get('map_json')))
